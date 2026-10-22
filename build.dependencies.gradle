@@ -17,7 +17,7 @@ dependencies {
     implementation 'androidx.appcompat:appcompat:1.2.0' // Panels strictly requires 1.2.0
 
     implementation 'com.pedropathing:revhub:3.0.2'
-    implementation 'com.pedropathing:tuning:1.0.2' // AutoTune web UI (http://192.168.43.1:10158)
+    implementation 'com.pedropathing:tuning:1.0.3-beta.1' // 1.0.2 crashes on boot (TunerScanner NPE). AutoTune web UI (http://192.168.43.1:10158)
     implementation 'com.bylazar:fullpanels:1.0.18'
 }
 

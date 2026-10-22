@@ -1,20 +1,24 @@
 package org.firstinspires.ftc.teamcode.autonomous;
 
-import com.pedropathing.geometry.Pose;
+import com.pedropathing.api.PoseFactory;
 
 /**
- * Alliance color. Field poses are written once for BLUE and converted for RED here,
- * so a routine only has to be authored a single time.
+ * Alliance color. Field poses are written once for BLUE; the RED pose factory transforms
+ * every pose automatically, so a routine only has to be authored a single time.
  */
 public enum Alliance {
     BLUE,
     RED;
 
-    /** Converts a pose written for the BLUE side into this alliance's equivalent pose. */
-    public Pose apply(Pose bluePose) {
-        // Mirrors across the field's centerline (x -> 141.5 - x, heading -> PI - heading).
-        // If the BIOBUZZ field turns out to be rotationally symmetric instead, replace this
-        // with: bluePose.rotate(Math.PI, true).plus(new Pose(141.5, 141.5))
-        return this == BLUE ? bluePose : bluePose.mirror();
+    /** Pedro's field is 141.5 in square, so this is its centerline. */
+    public static final double FIELD_CENTER = 70.75;
+
+    /** Creates poses (heading in degrees) already converted for this alliance. */
+    public PoseFactory poseFactory() {
+        PoseFactory blue = PoseFactory.degrees();
+        if (this == BLUE) return blue;
+        // Mirrors across the field's centerline. If the BIOBUZZ field turns out to be
+        // rotationally symmetric instead, use: blue.mirrorAroundPoint(FIELD_CENTER, FIELD_CENTER)
+        return blue.mirrorX(FIELD_CENTER);
     }
 }

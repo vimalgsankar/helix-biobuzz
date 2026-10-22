@@ -1,13 +1,15 @@
 package org.firstinspires.ftc.teamcode.autonomous;
 
-import static dev.nextftc.extensions.pedro.PedroComponent.follower;
+import static org.firstinspires.ftc.teamcode.pathing.PedroComponent.follower;
 
-import com.pedropathing.geometry.BezierLine;
-import com.pedropathing.geometry.Pose;
-import com.pedropathing.paths.PathChain;
+import com.pedropathing.api.Paths;
+import com.pedropathing.math.Pose;
+import com.pedropathing.paths.Path;
 
 import org.firstinspires.ftc.teamcode.commands.ScoringCommands;
-import org.firstinspires.ftc.teamcode.pedroPathing.Constants;
+import org.firstinspires.ftc.teamcode.pathing.FollowPath;
+import org.firstinspires.ftc.teamcode.pathing.PedroComponent;
+import org.firstinspires.ftc.teamcode.pedro.Constants;
 import org.firstinspires.ftc.teamcode.subsystems.Intake;
 import org.firstinspires.ftc.teamcode.subsystems.Launcher;
 import org.firstinspires.ftc.teamcode.subsystems.Transfer;
@@ -17,8 +19,6 @@ import dev.nextftc.core.commands.delays.Delay;
 import dev.nextftc.core.commands.groups.ParallelGroup;
 import dev.nextftc.core.commands.groups.SequentialGroup;
 import dev.nextftc.core.components.SubsystemComponent;
-import dev.nextftc.extensions.pedro.FollowPath;
-import dev.nextftc.extensions.pedro.PedroComponent;
 import dev.nextftc.ftc.NextFTCOpMode;
 import dev.nextftc.ftc.components.BulkReadComponent;
 
@@ -37,41 +37,37 @@ public abstract class BioBuzzAuto extends NextFTCOpMode {
     // ---- Tunables ----
     private static final int PRELOAD_COUNT = 3;
     private static final int COLLECTED_COUNT = 3;
-    /** Max drive power while sweeping through the FLOWER, so the intake has time to grab. */
-    private static final double COLLECT_DRIVE_POWER = 0.4;
+    /** Speed limit (fraction of top speed) while sweeping a FLOWER, so the intake has time to grab. */
+    private static final double COLLECT_SPEED = 0.4;
     /** Extra time at the end of the sweep to finish pulling elements in. */
     private static final double COLLECT_SETTLE_TIME = 0.3;
 
     private final Alliance alliance;
+    private final FieldPoses poses;
 
-    // Alliance-corrected poses and the paths between them, built in onInit().
-    private Pose start, launch, flowerApproach, flowerCollect, park;
-    private PathChain startToLaunch, launchToFlower, flowerSweep, flowerToLaunch, launchToPark;
+    // Paths between the poses, built in onInit().
+    private Path startToLaunch, launchToFlower, flowerSweep, flowerToLaunch, launchToPark;
 
     protected BioBuzzAuto(Alliance alliance) {
         this.alliance = alliance;
+        this.poses = new FieldPoses(alliance);
         addComponents(
                 new SubsystemComponent(Intake.INSTANCE, Transfer.INSTANCE, Launcher.INSTANCE),
                 BulkReadComponent.INSTANCE,
-                new PedroComponent(Constants::createFollower)
+                new PedroComponent(Constants::create)
         );
     }
 
     @Override
     public void onInit() {
-        start          = alliance.apply(FieldPoses.START);
-        launch         = alliance.apply(FieldPoses.LAUNCH);
-        flowerApproach = alliance.apply(FieldPoses.FLOWER_APPROACH);
-        flowerCollect  = alliance.apply(FieldPoses.FLOWER_COLLECT);
-        park           = alliance.apply(FieldPoses.PARK);
+        follower().setPose(poses.start);
 
-        follower().setStartingPose(start);
-
-        startToLaunch  = line(start, launch);
-        launchToFlower = line(launch, flowerApproach);
-        flowerSweep    = line(flowerApproach, flowerCollect);
-        flowerToLaunch = line(flowerCollect, launch);
-        launchToPark   = line(launch, park);
+        startToLaunch  = line(poses.start, poses.launch);
+        launchToFlower = line(poses.launch, poses.flowerApproach);
+        flowerSweep    = line(poses.flowerApproach, poses.flowerCollect)
+                .with(Constants.foresightConfig.maxPathSpeed.at(COLLECT_SPEED));
+        flowerToLaunch = line(poses.flowerCollect, poses.launch);
+        launchToPark   = line(poses.launch, poses.park);
     }
 
     @Override
@@ -94,7 +90,7 @@ public abstract class BioBuzzAuto extends NextFTCOpMode {
     private Command scorePreloads() {
         return new SequentialGroup(
                 new ParallelGroup(
-                        new FollowPath(startToLaunch, true),
+                        new FollowPath(startToLaunch),
                         Launcher.INSTANCE.spinUpNear()
                 ),
                 ScoringCommands.launchMany(PRELOAD_COUNT)
@@ -105,11 +101,11 @@ public abstract class BioBuzzAuto extends NextFTCOpMode {
     private Command collectFromFlower() {
         return new SequentialGroup(
                 new ParallelGroup(
-                        new FollowPath(launchToFlower, true),
+                        new FollowPath(launchToFlower),
                         Launcher.INSTANCE.stop // save battery while away from the HIVE
                 ),
                 Intake.INSTANCE.collect,
-                new FollowPath(flowerSweep, true, COLLECT_DRIVE_POWER),
+                new FollowPath(flowerSweep),
                 new Delay(COLLECT_SETTLE_TIME),
                 Intake.INSTANCE.stop
         );
@@ -119,7 +115,7 @@ public abstract class BioBuzzAuto extends NextFTCOpMode {
     private Command returnAndScore(int count) {
         return new SequentialGroup(
                 new ParallelGroup(
-                        new FollowPath(flowerToLaunch, true),
+                        new FollowPath(flowerToLaunch),
                         Launcher.INSTANCE.spinUpNear()
                 ),
                 ScoringCommands.launchMany(count)
@@ -129,7 +125,7 @@ public abstract class BioBuzzAuto extends NextFTCOpMode {
     /** Shut everything down while driving to the park spot. */
     private Command park() {
         return new ParallelGroup(
-                new FollowPath(launchToPark, true),
+                new FollowPath(launchToPark),
                 ScoringCommands.stopMechanisms()
         );
     }
@@ -137,21 +133,18 @@ public abstract class BioBuzzAuto extends NextFTCOpMode {
     // ---------------------------------------------------------------- Helpers
 
     /** Straight line between two poses, turning smoothly from the start heading to the end heading. */
-    private static PathChain line(Pose from, Pose to) {
-        return follower().pathBuilder()
-                .addPath(new BezierLine(from, to))
-                .setLinearHeadingInterpolation(from.getHeading(), to.getHeading())
-                .build();
+    private static Path line(Pose from, Pose to) {
+        return Paths.line(from, to).linear(from, to);
     }
 
     // ---------------------------------------------------------------- Telemetry
 
     @Override
     public void onUpdate() {
-        Pose pose = follower().getPose();
+        Pose pose = follower().pose();
         telemetry.addData("Alliance", alliance);
         telemetry.addData("Pose", "x=%.1f  y=%.1f  h=%.1f°",
-                pose.getX(), pose.getY(), Math.toDegrees(pose.getHeading()));
+                pose.x(), pose.y(), Math.toDegrees(pose.heading()));
         telemetry.addData("Flywheel", "%.0f / %.0f",
                 Launcher.INSTANCE.getVelocity(), Launcher.INSTANCE.getTargetVelocity());
         telemetry.update();

@@ -16,6 +16,7 @@ import com.pedropathing.revhub.localizers.PinpointLocalizer;
 import com.qualcomm.hardware.gobilda.GoBildaPinpointDriver;
 import com.qualcomm.robotcore.hardware.HardwareMap;
 
+import org.firstinspires.ftc.robotcore.external.navigation.DistanceUnit;
 import org.firstinspires.ftc.teamcode.config.RobotConfig;
 
 /**
@@ -41,13 +42,16 @@ public class Constants {
         c.manualBrakeMode.set(true);
     });
 
-    // TODO: run the Pinpoint Tuner and paste its pod offsets / directions here.
+    // Tuned with AutoTune's Pinpoint Tuner on 2026-10-22.
     public static PinpointConfig localizerConfig = new PinpointConfig(c -> {
         c.name.set(RobotConfig.PINPOINT);
-        c.xPodOffset.set(0.0);
-        c.yPodOffset.set(0.0);
-        c.xPodDirection.set(GoBildaPinpointDriver.EncoderDirection.FORWARD);
+        c.podType.set(GoBildaPinpointDriver.GoBildaOdometryPods.goBILDA_SWINGARM_POD);
+        c.xPodOffset.set(4.525614460622232);
+        c.yPodOffset.set(-7.368803850309117);
+        c.xPodDirection.set(GoBildaPinpointDriver.EncoderDirection.REVERSED);
         c.yPodDirection.set(GoBildaPinpointDriver.EncoderDirection.FORWARD);
+        c.globalDistanceUnit.set(DistanceUnit.INCH);
+        c.offsetUnits.set(DistanceUnit.INCH);
     });
 
     // TODO: these are the example values from the Pedro docs, NOT tuned for this robot.

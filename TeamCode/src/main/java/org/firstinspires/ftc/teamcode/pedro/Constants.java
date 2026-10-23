@@ -54,25 +54,29 @@ public class Constants {
         c.offsetUnits.set(DistanceUnit.INCH);
     });
 
-    // TODO: these are the example values from the Pedro docs, NOT tuned for this robot.
-    // Run the Foresight Procedure in AutoTune and replace this whole block with its Java output.
+    // Tuned with AutoTune's Foresight Tuner on 2026-10-22.
     public static ForesightConfig foresightConfig = new ForesightConfig(c -> {
-        c.forwardTranslational.set(Controller.piecewise(Controller.proportional(0.1)).put(2.5, Controller.proportional(0.3)));
-        c.strafeTranslational.set(Controller.piecewise(Controller.proportional(0.1)).put(2.5, Controller.proportional(0.3)));
+        Controller primaryTranslationalForward = Controller.proportional(0.12355357719631445);
+        Controller secondaryTranslationalForward = Controller.proportional(0.045649745361652526);
+        Controller primaryTranslationalLateral = Controller.proportional(0.22183071499612314);
+        Controller secondaryTranslationalLateral = Controller.proportional(0.08196052176519583);
 
-        c.coast.set(Controller.proportionalFeedforward(0.010978350889324107));
-        c.brake.set(Controller.proportionalFeedforward(0.008731598255925491));
+        c.forwardTranslational.set(Controller.piecewise(secondaryTranslationalForward).put(2.5, primaryTranslationalForward));
+        c.strafeTranslational.set(Controller.piecewise(secondaryTranslationalLateral).put(2.5, primaryTranslationalLateral));
 
-        c.headingFeedback.set(Controller.proportional(5.258721785960744));
-        c.headingBrakeCoefficients.set(Vector2D.cartesian(0.05642143125655298, 0.0063829525363003695));
+        c.coast.set(Controller.proportionalFeedforward(0.016044062037827614));
+        c.brake.set(Controller.proportionalFeedforward(0.013637452732153471));
 
-        c.linearBrakeCoefficients.set(Matrix.diag(0.10605894992901523, 0.08719146175596092));
-        c.quadraticBrakeCoefficients.set(Matrix.diag(0.0014663966976606565, 0.0013837064502458813));
+        c.headingFeedback.set(Controller.proportional(2.478918516971424));
+        c.headingBrakeCoefficients.set(Vector2D.cartesian(0.03462044878361452, 0.007196278954259034));
 
-        c.maxAchievableForwardVelocity.set(72.72923108818539);
-        c.maxAchievableStrafeVelocity.set(52.34323936525474);
-        c.naturalForwardDeceleration.set(85.01144677379789);
-        c.naturalStrafeDeceleration.set(104.49787535782846);
+        c.linearBrakeCoefficients.set(Matrix.diag(0.033701826523419784, 0.03668417581587883));
+        c.quadraticBrakeCoefficients.set(Matrix.diag(0.0016789948760036143, 0.0016998413811285195));
+
+        c.maxAchievableForwardVelocity.set(66.13469872703942);
+        c.maxAchievableStrafeVelocity.set(57.691117283170954);
+        c.naturalForwardDeceleration.set(35.168210593068565);
+        c.naturalStrafeDeceleration.set(55.61756494137118);
     });
 
     // ---- Factories (also used by the AutoTune procedures in Tuning) ----

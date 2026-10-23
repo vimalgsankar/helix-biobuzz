@@ -20,7 +20,7 @@ public final class RobotConfig {
     public static final String BACK_LEFT   = "backLeft";
     public static final String BACK_RIGHT  = "backRight";
 
-    // Typical mecanum wiring: left side reversed. Flip these if the robot drives backwards / spins.
+    // Confirmed with AutoTune's Mecanum Tuner on 2026-10-22: left side reversed.
     public static final DcMotorSimple.Direction FRONT_LEFT_DIRECTION  = DcMotorSimple.Direction.REVERSE;
     public static final DcMotorSimple.Direction BACK_LEFT_DIRECTION   = DcMotorSimple.Direction.REVERSE;
     public static final DcMotorSimple.Direction FRONT_RIGHT_DIRECTION = DcMotorSimple.Direction.FORWARD;

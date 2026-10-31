@@ -1,5 +1,8 @@
 package org.firstinspires.ftc.teamcode;
 
+import com.bylazar.gamepad.PanelsGamepad;
+import com.bylazar.telemetry.JoinedTelemetry;
+import com.bylazar.telemetry.PanelsTelemetry;
 import com.qualcomm.robotcore.eventloop.opmode.OpMode;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 import com.qualcomm.robotcore.hardware.DistanceSensor;
@@ -36,6 +39,9 @@ import org.firstinspires.ftc.teamcode.config.RobotConfig;
  *   X = capture white balance             RB = auto adjust to selected target
  *   B = reset to defaults                 Y = save to hub
  *   A = toggle proximity blinking
+ *
+ * Works from Panels (http://192.168.43.1:8001) too: telemetry shows there as well as on the
+ * Driver Station, and Panels' virtual gamepad 1 is merged with the real gamepad 1.
  */
 @TeleOp(name = "Color Sensor + RGB Light Test")
 public class ColorLightTestOpMode extends OpMode {
@@ -92,6 +98,9 @@ public class ColorLightTestOpMode extends OpMode {
 
     @Override
     public void init() {
+        // Send telemetry to both the Driver Station and Panels
+        telemetry = new JoinedTelemetry(PanelsTelemetry.INSTANCE.getFtcTelemetry(), telemetry);
+
         colorSensor = hardwareMap.get(NormalizedColorSensor.class, RobotConfig.COLOR_SENSOR);
         distanceSensor = (DistanceSensor) colorSensor;
         light = hardwareMap.get(Servo.class, RobotConfig.RGB_LIGHT);
@@ -181,7 +190,8 @@ public class ColorLightTestOpMode extends OpMode {
     }
 
     private void handleControls() {
-        Gamepad gp = gamepad1;
+        // Real gamepad 1 merged with Panels' virtual gamepad 1, so either can drive the menu
+        Gamepad gp = PanelsGamepad.INSTANCE.getFirstManager().asCombinedFTCGamepad(gamepad1);
 
         if (gp.dpad_up && !prev.dpad_up) {
             selected = (selected + SETTINGS.length - 1) % SETTINGS.length;

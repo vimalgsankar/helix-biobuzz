@@ -1,7 +1,5 @@
 package org.firstinspires.ftc.teamcode;
 
-import android.graphics.Color;
-
 import com.qualcomm.robotcore.eventloop.opmode.OpMode;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 import com.qualcomm.robotcore.hardware.DistanceSensor;
@@ -14,6 +12,7 @@ import com.qualcomm.robotcore.util.Range;
 
 import org.firstinspires.ftc.robotcore.external.navigation.DistanceUnit;
 import org.firstinspires.ftc.teamcode.config.ColorSensorCalibration;
+import org.firstinspires.ftc.teamcode.config.ColorSensorCalibration.GameElement;
 import org.firstinspires.ftc.teamcode.config.RobotConfig;
 
 /**
@@ -26,13 +25,17 @@ import org.firstinspires.ftc.teamcode.config.RobotConfig;
  *
  * Calibrating:
  *   1. Hold something white ~1-2 cm from the sensor and press X (white balance).
- *   2. Hold a known distance (ruler) and tune Dist offset / Dist scale until it reads true.
- *   3. Nudge Hue offset if colors still look off, then press Y to save to the hub.
+ *   2. Auto adjust: select "Auto target", pick Pollen / Red nectar / Blue nectar with
+ *      dpad left/right, hold that ball against the sensor and press right bumper.
+ *      Do all three; each capture re-fits the color correction to every captured ball.
+ *   3. Hold a known distance (ruler) and tune Dist offset / Dist scale until it reads true.
+ *   4. Nudge Hue offset if colors still look off, then press Y to save to the hub.
  *
  * Controls:
  *   dpad up/down    = select setting      dpad left/right = adjust setting
- *   X = capture white balance             B = reset to defaults
- *   Y = save to hub                       A = toggle proximity blinking
+ *   X = capture white balance             RB = auto adjust to selected target
+ *   B = reset to defaults                 Y = save to hub
+ *   A = toggle proximity blinking
  */
 @TeleOp(name = "Color Sensor + RGB Light Test")
 public class ColorLightTestOpMode extends OpMode {
@@ -53,9 +56,14 @@ public class ColorLightTestOpMode extends OpMode {
     private static final double MIN_BLINK_PERIOD_S = 0.12; // at SOLID_RANGE_CM
     private static final double MAX_BLINK_PERIOD_S = 1.0;  // at MAX_RANGE_CM
 
+    // Auto adjust averages raw readings over this long, to beat sensor noise
+    private static final double CAPTURE_TIME_S = 0.5;
+
     private static final String[] SETTINGS = {
-            "Gain", "Hue offset", "Min saturation", "Smoothing", "Dist offset", "Dist scale"
+            "Gain", "Hue offset", "Min saturation", "Smoothing", "Dist offset", "Dist scale", "Auto target"
     };
+    private static final int AUTO_TARGET_SETTING = 6;
+    private static final GameElement[] ELEMENTS = GameElement.values();
 
     private NormalizedColorSensor colorSensor;
     private DistanceSensor distanceSensor;
@@ -63,13 +71,19 @@ public class ColorLightTestOpMode extends OpMode {
     private ColorSensorCalibration cal;
 
     private final ElapsedTime blinkTimer = new ElapsedTime();
-    private final float[] hsv = new float[3];
 
     // Smoothed raw readings (before white balance / distance correction)
     private double red, green, blue, rawDistanceCm;
     private boolean haveReading = false;
 
+    // In-progress auto adjust capture (null target = not capturing)
+    private GameElement captureTarget = null;
+    private final ElapsedTime captureTimer = new ElapsedTime();
+    private double captureR, captureG, captureB;
+    private int captureCount;
+
     private int selected = 0;
+    private int autoTarget = 0;
     private boolean blinkEnabled = true;
     private String lastAction = "Loaded calibration";
 
@@ -107,16 +121,19 @@ public class ColorLightTestOpMode extends OpMode {
         rawDistanceCm = k * rawDistanceCm + (1 - k) * distanceRead;
         haveReading = true;
 
-        double r = red * cal.redScale;
-        double g = green * cal.greenScale;
-        double b = blue * cal.blueScale;
-        toHsv(r, g, b, hsv);
-        double hue = ((hsv[0] + cal.hueOffsetDeg) % 360 + 360) % 360;
         double distanceCm = cal.correctDistance(rawDistanceCm);
-
-        double colorPos = hsv[1] < cal.minSaturation ? LIGHT_WHITE : hueToLightPosition(hue);
-
         boolean inRange = distanceCm <= MAX_RANGE_CM;
+
+        if (captureTarget != null) {
+            updateCapture(colors, inRange);
+        }
+
+        double hue = cal.correctedHue(red, green, blue);
+        double saturation = cal.correctedSaturation(red, green, blue);
+        GameElement detected = inRange ? cal.classify(red, green, blue) : null;
+
+        double colorPos = saturation < cal.minSaturation ? LIGHT_WHITE : hueToLightPosition(hue);
+
         double blinkPeriod = blinkPeriodFor(distanceCm);
         boolean on;
         if (!inRange) {
@@ -136,8 +153,10 @@ public class ColorLightTestOpMode extends OpMode {
         telemetry.addData("Blink period (s)", blinkPeriod <= 0 ? "solid" : String.format("%.2f", blinkPeriod));
         telemetry.addData("Blinking", blinkEnabled ? "on (A to toggle)" : "off (A to toggle)");
         telemetry.addData("Raw RGB", "%.3f %.3f %.3f", red, green, blue);
-        telemetry.addData("Balanced RGB", "%.3f %.3f %.3f", r, g, b);
-        telemetry.addData("Hue / Sat", "%.1f / %.3f", hue, hsv[1]);
+        telemetry.addData("Balanced RGB", "%.3f %.3f %.3f",
+                red * cal.redScale, green * cal.greenScale, blue * cal.blueScale);
+        telemetry.addData("Hue / Sat", "%.1f / %.3f", hue, saturation);
+        telemetry.addData("Detected", detected == null ? "nothing" : detected.label);
         telemetry.addData("Light position", "%.3f", on ? colorPos : LIGHT_OFF);
 
         telemetry.addLine("--- Calibration (dpad) ---");
@@ -145,7 +164,13 @@ public class ColorLightTestOpMode extends OpMode {
             telemetry.addData((i == selected ? "> " : "  ") + SETTINGS[i], settingText(i));
         }
         telemetry.addData("WB scales R/G/B", "%.2f / %.2f / %.2f", cal.redScale, cal.greenScale, cal.blueScale);
-        telemetry.addData("X", "white balance   B: reset   Y: save");
+        for (GameElement e : ELEMENTS) {
+            double err = cal.sampleError(e);
+            telemetry.addData("  " + e.label, Double.isNaN(err)
+                    ? String.format("expect %.0f deg, not captured", e.hueDeg)
+                    : String.format("expect %.0f deg, error %+.1f deg", e.hueDeg, err));
+        }
+        telemetry.addData("X", "white balance   RB: auto adjust   B: reset   Y: save");
         telemetry.addData("Last action", lastAction);
         telemetry.update();
     }
@@ -169,6 +194,13 @@ public class ColorLightTestOpMode extends OpMode {
         }
         if (gp.dpad_left && !prev.dpad_left) {
             adjust(selected, -1);
+        }
+        if (gp.right_bumper && !prev.right_bumper && captureTarget == null) {
+            captureTarget = ELEMENTS[autoTarget];
+            captureR = captureG = captureB = 0;
+            captureCount = 0;
+            captureTimer.reset();
+            lastAction = "Capturing " + captureTarget.label + "... hold still";
         }
         if (gp.x && !prev.x) {
             cal.captureWhiteBalance(red, green, blue);
@@ -197,8 +229,33 @@ public class ColorLightTestOpMode extends OpMode {
             case 3: cal.smoothing = Range.clip(cal.smoothing + dir * 0.1, 0.0, 0.9); break;
             case 4: cal.distanceOffsetCm = Range.clip(cal.distanceOffsetCm + dir * 0.1, -5.0, 5.0); break;
             case 5: cal.distanceScale = Range.clip(cal.distanceScale + dir * 0.05, 0.1, 5.0); break;
+            case AUTO_TARGET_SETTING:
+                autoTarget = (autoTarget + ELEMENTS.length + dir) % ELEMENTS.length;
+                lastAction = "Hold " + ELEMENTS[autoTarget].label + " to the sensor, press RB";
+                return;
         }
         lastAction = "Adjusted " + SETTINGS[setting] + " (Y to save)";
+    }
+
+    /** Averages raw readings for CAPTURE_TIME_S, then fits the calibration to the target element. */
+    private void updateCapture(NormalizedRGBA colors, boolean inRange) {
+        if (!inRange) {
+            lastAction = "Capture cancelled: no ball in range";
+            captureTarget = null;
+            return;
+        }
+        captureR += colors.red;
+        captureG += colors.green;
+        captureB += colors.blue;
+        captureCount++;
+        if (captureTimer.seconds() < CAPTURE_TIME_S) {
+            return;
+        }
+        cal.captureSample(captureTarget,
+                captureR / captureCount, captureG / captureCount, captureB / captureCount);
+        lastAction = String.format("Auto adjusted to %s (error %+.1f deg, Y to save)",
+                captureTarget.label, cal.sampleError(captureTarget));
+        captureTarget = null;
     }
 
     private String settingText(int setting) {
@@ -209,20 +266,9 @@ public class ColorLightTestOpMode extends OpMode {
             case 3: return String.format("%.1f", cal.smoothing);
             case 4: return String.format("%+.1f cm", cal.distanceOffsetCm);
             case 5: return String.format("x%.2f", cal.distanceScale);
+            case AUTO_TARGET_SETTING: return ELEMENTS[autoTarget].label + " (RB to capture)";
             default: return "";
         }
-    }
-
-    /** HSV from 0..1 floats; scaled to the brightest channel so dim readings still get a hue. */
-    private static void toHsv(double r, double g, double b, float[] out) {
-        double max = Math.max(r, Math.max(g, b));
-        if (max <= 1e-6) {
-            out[0] = 0;
-            out[1] = 0;
-            out[2] = 0;
-            return;
-        }
-        Color.RGBToHSV((int) (255 * r / max), (int) (255 * g / max), (int) (255 * b / max), out);
     }
 
     /** Linear map from distance to blink period; 0 means solid. */

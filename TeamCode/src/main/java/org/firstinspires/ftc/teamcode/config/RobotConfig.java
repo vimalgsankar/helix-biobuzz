@@ -39,4 +39,9 @@ public final class RobotConfig {
     public static final String INTAKE   = "intake";
     public static final String TRANSFER = "transfer";
     public static final String LAUNCHER = "launcher";
+
+    // ---------------- Sensors / indicators ----------------
+    // Configure as "REV Color Sensor V3" (I2C) and "Servo" (goBILDA RGB Indicator Light).
+    public static final String COLOR_SENSOR = "colorSensor";
+    public static final String RGB_LIGHT    = "rgbLight";
 }

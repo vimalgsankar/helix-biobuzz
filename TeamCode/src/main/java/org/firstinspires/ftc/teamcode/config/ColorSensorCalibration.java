@@ -14,8 +14,9 @@ import java.util.Properties;
  * Corrections for the REV Color Sensor V3, which reads colors skewed (usually toward green
  * under its own LED) and distances that vary sensor to sensor.
  *
- * Tuned live in ColorLightTestOpMode and saved on the hub, so any OpMode can
- * {@link #load()} the same values.
+ * The field defaults are the tuned values, so {@code new ColorSensorCalibration()} works
+ * without a saved file. ColorLightTestOpMode can re-tune live and save to the hub; when a
+ * saved file exists, {@link #load()} uses it instead of the defaults.
  */
 public class ColorSensorCalibration {
 
@@ -47,10 +48,11 @@ public class ColorSensorCalibration {
     // Sensor gain (higher = brighter readings; too high saturates)
     public float gain = 2.0f;
 
-    // Per-channel white balance multipliers, set by capturing a white target or by auto adjust
-    public double redScale = 1.0;
+    // Per-channel white balance multipliers, set by capturing a white target or by auto adjust.
+    // Defaults from auto adjust against all three BIOBUZZ elements on 2026-10-31.
+    public double redScale = 1.85;
     public double greenScale = 1.0;
-    public double blueScale = 1.0;
+    public double blueScale = 1.16;
 
     // Rotates hue (degrees) after white balance, for any remaining skew
     public double hueOffsetDeg = 0.0;

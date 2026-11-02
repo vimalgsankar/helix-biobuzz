@@ -20,6 +20,7 @@ import org.firstinspires.ftc.teamcode.config.RobotConfig;
  * Controls (Panels' virtual gamepad works too):
  *   dpad left/right = previous/next color
  *   A = auto-cycle through the colors      X = smooth sweep across the whole color range
+ *   B = rainbow (loops red -> violet over and over)   dpad up/down = rainbow/sweep speed
  */
 @TeleOp(name = "RGB Light Test")
 public class RgbLightTestOpMode extends OpMode {
@@ -38,7 +39,8 @@ public class RgbLightTestOpMode extends OpMode {
     };
 
     private static final double CYCLE_S = 1.5;
-    private static final double SWEEP_S = 6.0;
+    private static final double MIN_EFFECT_S = 0.5;
+    private static final double MAX_EFFECT_S = 20.0;
     private static final double SWEEP_START = 0.277; // red
     private static final double SWEEP_END = 0.722;   // violet
 
@@ -49,6 +51,9 @@ public class RgbLightTestOpMode extends OpMode {
     private int index = 1;
     private boolean autoCycle = false;
     private boolean sweep = false;
+    private boolean rainbow = false;
+    // Seconds for one pass from red to violet in sweep/rainbow
+    private double effectS = 3.0;
 
     @Override
     public void init() {
@@ -69,31 +74,52 @@ public class RgbLightTestOpMode extends OpMode {
         Gamepad gp = PanelsGamepad.INSTANCE.getFirstManager().asCombinedFTCGamepad(gamepad1);
         if (gp.dpad_right && !prev.dpad_right) {
             index = (index + 1) % NAMES.length;
-            autoCycle = sweep = false;
+            autoCycle = sweep = rainbow = false;
         }
         if (gp.dpad_left && !prev.dpad_left) {
             index = (index + NAMES.length - 1) % NAMES.length;
-            autoCycle = sweep = false;
+            autoCycle = sweep = rainbow = false;
         }
         if (gp.a && !prev.a) {
             autoCycle = !autoCycle;
-            sweep = false;
+            sweep = rainbow = false;
             timer.reset();
         }
         if (gp.x && !prev.x) {
             sweep = !sweep;
-            autoCycle = false;
+            autoCycle = rainbow = false;
             timer.reset();
+        }
+        if (gp.b && !prev.b) {
+            rainbow = !rainbow;
+            autoCycle = sweep = false;
+            timer.reset();
+        }
+        // Faster = shorter pass
+        if (gp.dpad_up && !prev.dpad_up) {
+            effectS = Math.max(MIN_EFFECT_S, effectS / 1.5);
+        }
+        if (gp.dpad_down && !prev.dpad_down) {
+            effectS = Math.min(MAX_EFFECT_S, effectS * 1.5);
         }
         prev.copy(gp);
 
         double position;
-        if (sweep) {
+        if (rainbow) {
+            // Red -> violet, then jump back to red and repeat (the light can't do magenta)
+            double f = (timer.seconds() % effectS) / effectS;
+            position = SWEEP_START + f * (SWEEP_END - SWEEP_START);
+            telemetry.addData("Mode", "rainbow (B to stop)");
+            telemetry.addData("Speed", "%.1f s per loop (dpad up/down)", effectS);
+            telemetry.addData("Position", "%.3f", position);
+            telemetry.addData("If red is dead", "the red-to-yellow part looks dark or green");
+        } else if (sweep) {
             // Red -> violet and back, so every in-between color shows
-            double t = (timer.seconds() % (2 * SWEEP_S)) / SWEEP_S;
+            double t = (timer.seconds() % (2 * effectS)) / effectS;
             double f = t <= 1 ? t : 2 - t;
             position = SWEEP_START + f * (SWEEP_END - SWEEP_START);
             telemetry.addData("Mode", "sweep (X to stop)");
+            telemetry.addData("Speed", "%.1f s per pass (dpad up/down)", effectS);
             telemetry.addData("Position", "%.3f", position);
             telemetry.addData("If red is dead", "the red-to-yellow part looks dark or green");
         } else {
@@ -109,7 +135,7 @@ public class RgbLightTestOpMode extends OpMode {
         }
         light.setPosition(position);
 
-        telemetry.addData("Controls", "dpad = step   A = auto-cycle   X = sweep");
+        telemetry.addData("Controls", "dpad L/R = step   A = auto-cycle   X = sweep   B = rainbow");
         telemetry.update();
     }
 

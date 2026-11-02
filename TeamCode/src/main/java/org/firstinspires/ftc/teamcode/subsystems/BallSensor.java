@@ -1,9 +1,11 @@
 package org.firstinspires.ftc.teamcode.subsystems;
 
+import com.bylazar.configurables.annotations.Configurable;
 import com.qualcomm.hardware.broadcom.BroadcomColorSensor;
 import com.qualcomm.hardware.rev.RevColorSensorV3;
 import com.qualcomm.robotcore.hardware.HardwareMap;
 import com.qualcomm.robotcore.hardware.NormalizedRGBA;
+import com.qualcomm.robotcore.util.ElapsedTime;
 
 import org.firstinspires.ftc.robotcore.external.navigation.DistanceUnit;
 import org.firstinspires.ftc.teamcode.config.RobotConfig;
@@ -17,7 +19,12 @@ import org.firstinspires.ftc.teamcode.config.RobotConfig;
  *   2. Color: correct the sensor's green tint (R/G/B scales), turn RGB into a hue (0-360 deg
  *      around the color wheel), and pick the ball whose hue is closest, within HUE_TOLERANCE.
  *      Washed-out (gray/white) readings -> NONE.
+ *   3. Filter: {@link #update()} only accepts a new result once every reading has agreed
+ *      for CONFIRM_MS (GAP_CONFIRM_MS for NONE), so flickers while balls move are ignored.
+ *
+ * Values are {@link Configurable}: tune live in Panels, then copy them back here.
  */
+@Configurable
 public class BallSensor {
 
     public enum Ball { POLLEN, RED_NECTAR, BLUE_NECTAR, NONE }
@@ -39,10 +46,22 @@ public class BallSensor {
     public static double BLUE_HUE = 225;
     public static double HUE_TOLERANCE = 30;
 
+    // A ball must read steadily this long to count (filters color flickers between balls)
+    public static double CONFIRM_MS = 50;
+    // "No ball" must read steadily this long to count; longer, so a ball's holes
+    // passing the sensor don't split one ball into two
+    public static double GAP_CONFIRM_MS = 80;
+
     private final RevColorSensorV3 sensor;
 
-    // Last reading, for telemetry
+    // Last raw reading, for telemetry
     public double distanceCm, red, green, blue, hue, saturation;
+    public Ball raw = Ball.NONE;
+
+    // Filtered result
+    private Ball confirmed = Ball.NONE;
+    private Ball candidate = Ball.NONE;
+    private final ElapsedTime candidateTimer = new ElapsedTime();
 
     public BallSensor(HardwareMap hardwareMap) {
         sensor = hardwareMap.get(RevColorSensorV3.class, RobotConfig.COLOR_SENSOR);
@@ -55,6 +74,25 @@ public class BallSensor {
         sensor.setGain(GAIN);
     }
 
+    /** Reads the sensor and returns the filtered ball. Call once per loop. */
+    public Ball update() {
+        raw = read();
+        if (raw != candidate) {
+            candidate = raw;
+            candidateTimer.reset();
+        }
+        double needed = candidate == Ball.NONE ? GAP_CONFIRM_MS : CONFIRM_MS;
+        if (candidate != confirmed && candidateTimer.milliseconds() >= needed) {
+            confirmed = candidate;
+        }
+        return confirmed;
+    }
+
+    public Ball getBall() {
+        return confirmed;
+    }
+
+    /** One unfiltered reading. Prefer {@link #update()}. */
     public Ball read() {
         distanceCm = sensor.getDistance(DistanceUnit.CM);
         if (distanceCm > BALL_PRESENT_CM) {

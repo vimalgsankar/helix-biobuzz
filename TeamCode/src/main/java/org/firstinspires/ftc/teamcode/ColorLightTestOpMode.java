@@ -36,7 +36,8 @@ public class ColorLightTestOpMode extends OpMode {
     private static final double LIGHT_YELLOW = 0.388;
     private static final double LIGHT_BLUE = 0.611;
 
-    private static final int MAX_QUEUE = 20;
+    // Only the 10 most recent balls are kept; older ones drop off the front
+    private static final int MAX_QUEUE = 10;
 
     private BallSensor ballSensor;
     private Servo light;

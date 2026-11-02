@@ -31,7 +31,8 @@ public class ColorLightTestOpMode extends OpMode {
 
     // goBILDA RGB light is driven like a servo; these positions pick its color
     private static final double LIGHT_OFF = 0.0;
-    private static final double LIGHT_RED = 0.277;
+    // goBILDA lists 0.277, but that sits at the light's "off" cutoff and can read as off
+    private static final double LIGHT_RED = 0.29;
     private static final double LIGHT_YELLOW = 0.388;
     private static final double LIGHT_BLUE = 0.611;
 

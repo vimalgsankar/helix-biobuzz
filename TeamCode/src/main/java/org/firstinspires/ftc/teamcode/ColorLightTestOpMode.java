@@ -5,7 +5,6 @@ import com.bylazar.telemetry.JoinedTelemetry;
 import com.bylazar.telemetry.PanelsTelemetry;
 import com.qualcomm.robotcore.eventloop.opmode.OpMode;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
-import com.qualcomm.robotcore.hardware.DcMotor;
 import com.qualcomm.robotcore.hardware.Gamepad;
 import com.qualcomm.robotcore.hardware.Servo;
 import com.qualcomm.robotcore.util.ElapsedTime;
@@ -24,7 +23,6 @@ import java.util.List;
  * Also keeps a queue of every ball that passed, in order (oldest first).
  * A = clear the queue (Cross on Panels' virtual gamepad).
  *
- * Runs the port 0 motor (frontLeft) at full power the whole time.
  * Telemetry goes to the Driver Station and Panels (http://192.168.43.1:8001).
  */
 @TeleOp(name = "Color Sensor + RGB Light Test")
@@ -41,7 +39,6 @@ public class ColorLightTestOpMode extends OpMode {
 
     private BallSensor ballSensor;
     private Servo light;
-    private DcMotor port0Motor;
     private final ElapsedTime loopTimer = new ElapsedTime();
 
     private final List<Ball> queue = new ArrayList<>();
@@ -55,22 +52,13 @@ public class ColorLightTestOpMode extends OpMode {
         ballSensor = new BallSensor(hardwareMap);
         light = hardwareMap.get(Servo.class, RobotConfig.RGB_LIGHT);
         light.setPosition(LIGHT_OFF);
-        port0Motor = hardwareMap.get(DcMotor.class, RobotConfig.FRONT_LEFT);
-        port0Motor.setPower(1.0);
 
         telemetry.addData("Status", "Initialized");
         telemetry.update();
     }
 
     @Override
-    public void init_loop() {
-        port0Motor.setPower(1.0);
-    }
-
-    @Override
     public void loop() {
-        port0Motor.setPower(1.0);
-
         Ball ball = ballSensor.update();
 
         // A new ball arrived: either after a gap, or right behind a different-colored one

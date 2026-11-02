@@ -24,6 +24,7 @@ import java.util.List;
  * A = clear the queue (Cross on Panels' virtual gamepad).
  *
  * Telemetry goes to the Driver Station and Panels (http://192.168.43.1:8001).
+ * Detection speed/accuracy settings are in BallSensor, editable live in Panels' Configurables.
  */
 @TeleOp(name = "Color Sensor + RGB Light Test")
 public class ColorLightTestOpMode extends OpMode {
@@ -85,7 +86,8 @@ public class ColorLightTestOpMode extends OpMode {
 
         telemetry.addData("Ball", ball);
         telemetry.addData("Queue (" + queue.size() + ")", queueText());
-        telemetry.addData("Raw (unfiltered)", ballSensor.raw);
+        telemetry.addData("Raw (unfiltered)", ballSensor.raw + (ballSensor.rawConfident ? " (clean)" : ""));
+        telemetry.addData("Sensor readings/s", "%.0f", ballSensor.samplesPerSecond);
         telemetry.addData("Distance (cm)", "%.2f", ballSensor.distanceCm);
         telemetry.addData("Hue / Sat", "%.0f / %.2f", ballSensor.hue, ballSensor.saturation);
         telemetry.addData("RGB", "%.3f %.3f %.3f", ballSensor.red, ballSensor.green, ballSensor.blue);

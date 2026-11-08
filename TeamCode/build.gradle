@@ -1,4 +1,21 @@
+// Sloth's Load plugin: adds the deploySloth / removeSlothRemote tasks, which
+// hot-load TeamCode code onto the robot in seconds without reinstalling the
+// app (iterix's fast push uses them). The Sloth runtime itself already comes
+// in through Panels (fullpanels pins dev.frozenmilk.sinister:Sloth); keep
+// this version the same as that one.
+buildscript {
+    repositories {
+        mavenCentral()
+        google()
+        maven { url "https://repo.dairy.foundation/releases" }
+    }
+    dependencies {
+        classpath "dev.frozenmilk:Load:0.3.2"
+    }
+}
+
 apply plugin: 'com.android.application'
+apply plugin: 'dev.frozenmilk.sinister.sloth.load'
 
 //
 // build.gradle in TeamCode

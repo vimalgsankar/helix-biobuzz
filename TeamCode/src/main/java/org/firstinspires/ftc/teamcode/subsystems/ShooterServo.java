@@ -21,12 +21,11 @@ public class ShooterServo implements Subsystem {
     // ---- Tunables (servo position 0-1) ----
     /** Position the servo goes to when an OpMode starts (0.4 = the least-extended value tried so far). */
     public static double START_POSITION = 0.4;
-    // PLACEHOLDERS, not measured yet: find the real values with the "Shooter Servo Position"
-    // OpMode, then set them here (or live in Panels) to change the automatic positions.
+    // Measured with the "Shooter Servo Position" OpMode (2026-11-13).
     /** Position for small balls (yellow pollen). */
-    public static double SMALL_BALL_POSITION = 0.40;
+    public static double SMALL_BALL_POSITION = 0.41;
     /** Position for big balls (red / blue nectar). */
-    public static double BIG_BALL_POSITION = 0.50;
+    public static double BIG_BALL_POSITION = 0.0;
     /** Dpad up/down step. */
     public static double COARSE_STEP = 0.05;
     /** Dpad right/left step. */

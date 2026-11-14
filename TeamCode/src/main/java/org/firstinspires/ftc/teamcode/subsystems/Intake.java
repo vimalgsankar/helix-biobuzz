@@ -20,7 +20,15 @@ public class Intake implements Subsystem {
     public static final double COLLECT_POWER = 1.0;
     public static final double EJECT_POWER = -0.7;
 
-    private final MotorEx motor = new MotorEx(RobotConfig.INTAKE).brakeMode();
+    /**
+     * Set true if "collect" spins the wrong way (the motor is also the transfer that feeds the
+     * feeders). Positive power is meant to be intake; negative ejects.
+     */
+    public static final boolean REVERSED = false;
+
+    private final MotorEx motor = REVERSED
+            ? new MotorEx(RobotConfig.INTAKE).brakeMode().reversed()
+            : new MotorEx(RobotConfig.INTAKE).brakeMode();
 
     // ---- Commands ----
     public final Command collect = new SetPower(motor, COLLECT_POWER).requires(this).named("Intake.collect");

@@ -37,8 +37,15 @@ public final class RobotConfig {
 
     // ---------------- Mechanisms ----------------
     public static final String INTAKE   = "intake";
-    public static final String TRANSFER = "transfer";
-    public static final String LAUNCHER = "launcher";
+    // Shooter flywheel: goBILDA 6000rpm (1:1) planetary on the Expansion Hub
+    public static final String LAUNCHER = "shooterMotor";
+    // The two feeders into the flywheel: goBILDA Speed servos in continuous mode.
+    // Configure each as "Continuous Rotation Servo" on a servo port.
+    public static final String LEFT_FEEDER  = "leftFeeder";
+    public static final String RIGHT_FEEDER = "rightFeeder";
+    // Positional servo that switches the shot between big (nectar) and small (pollen) balls.
+    // Configure as "Servo" (standard/positional mode).
+    public static final String SHOOTER_SERVO = "shooterServo";
 
     // ---------------- Sensors / indicators ----------------
     // Configure as "REV Color Sensor V3" (I2C) and "Servo" (goBILDA RGB Indicator Light).

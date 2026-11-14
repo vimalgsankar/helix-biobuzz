@@ -1,12 +1,21 @@
 package org.firstinspires.ftc.teamcode.teleop;
 
+import com.bylazar.telemetry.JoinedTelemetry;
+import com.bylazar.telemetry.PanelsTelemetry;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 
-import org.firstinspires.ftc.teamcode.commands.ScoringCommands;
+import com.qualcomm.robotcore.hardware.DcMotorEx;
+import com.qualcomm.robotcore.util.ElapsedTime;
+
+import org.firstinspires.ftc.robotcore.external.navigation.CurrentUnit;
+import org.firstinspires.ftc.teamcode.config.RobotConfig;
 import org.firstinspires.ftc.teamcode.subsystems.Intake;
 import org.firstinspires.ftc.teamcode.subsystems.Launcher;
 import org.firstinspires.ftc.teamcode.subsystems.MecanumDrive;
 import org.firstinspires.ftc.teamcode.subsystems.Transfer;
+
+import java.util.Locale;
+import java.util.function.Supplier;
 
 import dev.nextftc.core.components.BindingsComponent;
 import dev.nextftc.core.components.SubsystemComponent;
@@ -17,20 +26,21 @@ import dev.nextftc.ftc.components.BulkReadComponent;
 import dev.nextftc.hardware.driving.DriverControlledCommand;
 
 /**
- * Two-driver TeleOp for BIOBUZZ.
+ * Simple TeleOp for BIOBUZZ. Gamepad 1 drives; either gamepad runs the mechanisms.
  *
  * <pre>
- * GAMEPAD 1 (driver)                     GAMEPAD 2 (operator)
- *   left stick    drive / strafe           right trigger  hold to intake
- *   right stick X turn                     left trigger   hold to eject (intake + transfer)
- *   right bumper  hold for slow mode       A              spin up flywheel (near)
- *   back          toggle field-centric     B              spin up flywheel (far)
- *   start         reset heading            X              stop flywheel
- *                                          right bumper   launch one
- *                                          Y              launch three
+ *   left stick     drive / strafe          X   toggle intake IN  (press again = stop)
+ *   right stick X  turn                    B   toggle intake OUT (press again = stop)
+ *   right bumper   hold for slow mode      right trigger  HOLD to shoot
+ *   back           toggle field-centric
+ *   start          reset heading
  * </pre>
  *
- * To change a control, edit {@link #bindDriverControls()} / {@link #bindOperatorControls()}.
+ * Shooting spins the flywheel and runs the intake IN (the intake motor is also the transfer
+ * that pushes balls to the feeders); the feeders start once the flywheel is up to speed.
+ * Releasing the trigger stops the flywheel and feeders and puts the intake back the way it
+ * was: OUT stays OUT, IN stays IN, STOPPED stays STOPPED -- except that shooting that began
+ * while STOPPED leaves the intake IN (shooting made it intake).
  */
 @TeleOp(name = "BioBuzz TeleOp", group = "Competition")
 public class BioBuzzTeleOp extends NextFTCOpMode {
@@ -39,13 +49,26 @@ public class BioBuzzTeleOp extends NextFTCOpMode {
     private static final double SLOW_MODE_SCALE = 0.35;
     private static final double STICK_DEADZONE = 0.05;
     private static final double TRIGGER_THRESHOLD = 0.2;
-    private static final int LAUNCH_BURST_COUNT = 3;
+    /** Blend of linear (0) and cubic (1) stick response: gentler near center, full at the end. */
+    private static final double STICK_CUBIC_BLEND = 0.6;
+    /** Max change of a drive input per second when speeding up / slowing down (full range = 1). */
+    private static final double ACCEL_PER_S = 4.0;
+    private static final double DECEL_PER_S = 8.0;
+    private static final double FEED_FALLBACK_S = 2.0;
+    private static final double FLYWHEEL_TICKS_PER_REV = 28.0; // goBILDA 6000rpm (1:1)
+
+    private enum IntakeMode { STOPPED, IN, OUT }
 
     private final MecanumDrive drive = MecanumDrive.INSTANCE;
     private DriverControlledCommand driveCommand;
-    // Robot-centric by default: field-centric only makes sense once the heading is reset
-    // with the robot facing away from the driver (the IMU heading after auto is arbitrary).
     private boolean fieldCentric = false;
+    private boolean slowMode = false;
+
+    private IntakeMode intakeMode = IntakeMode.STOPPED;
+    private boolean shooting = false;
+    private final ElapsedTime shootTimer = new ElapsedTime();
+    /** Read-only view of the flywheel motor, for diagnostics. */
+    private DcMotorEx flywheelProbe;
 
     public BioBuzzTeleOp() {
         addComponents(
@@ -56,77 +79,152 @@ public class BioBuzzTeleOp extends NextFTCOpMode {
     }
 
     @Override
-    public void onStartButtonPressed() {
-        startDriving();
-        bindDriverControls();
-        bindOperatorControls();
+    public void onInit() {
+        telemetry = new JoinedTelemetry(PanelsTelemetry.INSTANCE.getFtcTelemetry(), telemetry);
+        try {
+            flywheelProbe = hardwareMap.get(DcMotorEx.class, RobotConfig.LAUNCHER);
+        } catch (RuntimeException e) {
+            flywheelProbe = null;
+        }
+        telemetry.addLine("BioBuzz TeleOp ready - press START");
+        telemetry.update();
     }
 
-    // ---------------------------------------------------------------- Driver (gamepad 1)
+    @Override
+    public void onStartButtonPressed() {
+        startDriving();
 
-    private void bindDriverControls() {
         GamepadEx driver = Gamepads.gamepad1();
-
         driver.rightBumper()
-                .whenBecomesTrue(() -> driveCommand.setScalar(SLOW_MODE_SCALE))
-                .whenBecomesFalse(() -> driveCommand.setScalar(1.0));
-
+                .whenBecomesTrue(() -> { slowMode = true; driveCommand.setScalar(SLOW_MODE_SCALE); })
+                .whenBecomesFalse(() -> { slowMode = false; driveCommand.setScalar(1.0); });
         driver.back().whenBecomesTrue(() -> {
             fieldCentric = !fieldCentric;
             startDriving();
         });
-
         driver.start().whenBecomesTrue(drive::resetHeading);
+
+        for (GamepadEx pad : new GamepadEx[]{Gamepads.gamepad1(), Gamepads.gamepad2()}) {
+            pad.x().whenBecomesTrue(() -> toggleIntake(IntakeMode.IN));
+            pad.b().whenBecomesTrue(() -> toggleIntake(IntakeMode.OUT));
+            pad.rightTrigger().greaterThan(TRIGGER_THRESHOLD)
+                    .whenBecomesTrue(this::startShooting)
+                    .whenBecomesFalse(this::stopShooting);
+        }
     }
+
+    // ---------------------------------------------------------------- Driving
 
     /** (Re)creates the drive command, e.g. after switching between robot/field-centric. */
     private void startDriving() {
         if (driveCommand != null) driveCommand.cancel();
 
         GamepadEx driver = Gamepads.gamepad1();
+        Supplier<Double> forward = driver.leftStickY().deadZone(STICK_DEADZONE).negate(); // up = negative
+        Supplier<Double> strafe = driver.leftStickX().deadZone(STICK_DEADZONE);
+        Supplier<Double> turn = driver.rightStickX().deadZone(STICK_DEADZONE);
+
         driveCommand = drive.driverControlled(
-                driver.leftStickY().deadZone(STICK_DEADZONE).negate(), // stick up is negative
-                driver.leftStickX().deadZone(STICK_DEADZONE),
-                driver.rightStickX().deadZone(STICK_DEADZONE),
-                fieldCentric
-        );
+                smoothed(forward), smoothed(strafe), smoothed(turn), fieldCentric);
+        if (slowMode) driveCommand.setScalar(SLOW_MODE_SCALE);
         driveCommand.schedule();
     }
 
-    // ---------------------------------------------------------------- Operator (gamepad 2)
+    /** Stick curve plus a slew-rate limit so the robot ramps instead of jerking. */
+    private static Supplier<Double> smoothed(Supplier<Double> raw) {
+        final double[] state = {0.0, System.nanoTime()};
+        return () -> {
+            double x = raw.get();
+            double target = (1 - STICK_CUBIC_BLEND) * x + STICK_CUBIC_BLEND * x * x * x;
 
-    private void bindOperatorControls() {
-        GamepadEx operator = Gamepads.gamepad2();
+            long now = System.nanoTime();
+            double dt = Math.min((now - state[1]) / 1e9, 0.1);
+            state[1] = now;
 
-        // Intake / eject while held
-        operator.rightTrigger().greaterThan(TRIGGER_THRESHOLD)
-                .whenBecomesTrue(Intake.INSTANCE.collect)
-                .whenBecomesFalse(Intake.INSTANCE.stop);
-        operator.leftTrigger().greaterThan(TRIGGER_THRESHOLD)
-                .whenBecomesTrue(ScoringCommands.ejectAll())
-                .whenBecomesFalse(ScoringCommands.stopMechanisms());
-
-        // Flywheel
-        operator.a().whenBecomesTrue(Launcher.INSTANCE.spinUpNear());
-        operator.b().whenBecomesTrue(Launcher.INSTANCE.spinUpFar());
-        operator.x().whenBecomesTrue(Launcher.INSTANCE.stop);
-
-        // Launching
-        operator.rightBumper().whenBecomesTrue(ScoringCommands.launchOne());
-        operator.y().whenBecomesTrue(ScoringCommands.launchMany(LAUNCH_BURST_COUNT));
+            double current = state[0];
+            boolean speedingUp = Math.abs(target) > Math.abs(current) && target * current >= 0;
+            double maxStep = (speedingUp ? ACCEL_PER_S : DECEL_PER_S) * dt;
+            double step = Math.max(-maxStep, Math.min(maxStep, target - current));
+            state[0] = current + step;
+            return state[0];
+        };
     }
 
-    // ---------------------------------------------------------------- Telemetry
+    // ---------------------------------------------------------------- Intake / shooting
+
+    private void toggleIntake(IntakeMode mode) {
+        intakeMode = (intakeMode == mode) ? IntakeMode.STOPPED : mode;
+        applyIntake();
+    }
+
+    private void applyIntake() {
+        // While shooting the intake must run IN regardless of the chosen mode.
+        IntakeMode effective = shooting ? IntakeMode.IN : intakeMode;
+        switch (effective) {
+            case IN:  Intake.INSTANCE.collect.schedule(); break;
+            case OUT: Intake.INSTANCE.eject.schedule();   break;
+            default:  Intake.INSTANCE.stop.schedule();    break;
+        }
+    }
+
+    private void startShooting() {
+        if (shooting) return;
+        shooting = true;
+        shootTimer.reset();
+        Launcher.INSTANCE.spinUpTo(Launcher.NEAR_VELOCITY).schedule();
+        applyIntake();
+    }
+
+    private void stopShooting() {
+        if (!shooting) return;
+        shooting = false;
+        Launcher.INSTANCE.stop.schedule();
+        Transfer.INSTANCE.stop.schedule();
+        // Shooting drove the intake IN, so a STOPPED intake stays IN; OUT goes back to OUT.
+        if (intakeMode == IntakeMode.STOPPED) intakeMode = IntakeMode.IN;
+        applyIntake();
+    }
+
+    // ---------------------------------------------------------------- Loop
 
     @Override
     public void onUpdate() {
-        telemetry.addData("Drive mode", fieldCentric ? "FIELD-centric" : "ROBOT-centric");
-        telemetry.addData("Heading (deg)", "%.1f", drive.getHeadingDegrees());
-        telemetry.addData("Flywheel target", "%.0f", Launcher.INSTANCE.getTargetVelocity());
-        telemetry.addData("Flywheel actual", "%.0f", Launcher.INSTANCE.getVelocity());
-        telemetry.addData("Flywheel ready", Launcher.INSTANCE.isReady());
-        telemetry.addData("Intake power", Intake.INSTANCE.getPower());
-        telemetry.addData("Transfer power", Transfer.INSTANCE.getPower());
+        Launcher launcher = Launcher.INSTANCE;
+
+        // Feeders start once the flywheel is at speed, or after a short wait so a flywheel that
+        // never reaches speed can't also keep the feeders from ever running.
+        if (shooting && !Transfer.INSTANCE.isFeeding()
+                && (launcher.isReady() || shootTimer.seconds() > FEED_FALLBACK_S)) {
+            Transfer.INSTANCE.feed.schedule();
+        }
+
+        double target = launcher.getTargetVelocity();
+        telemetry.addData("Shooting", shooting ? (launcher.isReady() ? "FIRING" : "spinning up") : "no");
+        telemetry.addData("Intake", (shooting ? "IN (shooting)" : intakeMode.name())
+                + String.format(Locale.US, "  power %.2f", Intake.INSTANCE.getPower()));
+        telemetry.addData("Flywheel", target <= 0 ? "OFF"
+                : String.format(Locale.US, "%.0f / %.0f rpm",
+                        launcher.getVelocity() * 60.0 / FLYWHEEL_TICKS_PER_REV,
+                        target * 60.0 / FLYWHEEL_TICKS_PER_REV));
+        if (flywheelProbe != null) {
+            try {
+                telemetry.addData("Flywheel motor", String.format(Locale.US,
+                        "power %.2f, %.2f A, %.0f ticks/s, enc %d",
+                        flywheelProbe.getPower(), flywheelProbe.getCurrent(CurrentUnit.AMPS),
+                        flywheelProbe.getVelocity(), flywheelProbe.getCurrentPosition()));
+            } catch (RuntimeException e) {
+                telemetry.addData("Flywheel motor", "read failed: " + e.getMessage());
+            }
+        }
+        telemetry.addData("Feeders", Transfer.INSTANCE.isFeeding() ? "ON" : "off");
+        telemetry.addData("Drive", "%s%s", fieldCentric ? "field-centric" : "robot-centric",
+                slowMode ? ", SLOW" : "");
+        if (launcher.getHardwareError() != null) {
+            telemetry.addData("!! Flywheel", launcher.getHardwareError());
+        }
+        if (Transfer.INSTANCE.getHardwareError() != null) {
+            telemetry.addData("!! Feeders", Transfer.INSTANCE.getHardwareError());
+        }
         telemetry.update();
     }
 }

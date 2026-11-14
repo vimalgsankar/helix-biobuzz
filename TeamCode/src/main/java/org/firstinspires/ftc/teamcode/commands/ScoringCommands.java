@@ -1,6 +1,5 @@
 package org.firstinspires.ftc.teamcode.commands;
 
-import org.firstinspires.ftc.teamcode.subsystems.Intake;
 import org.firstinspires.ftc.teamcode.subsystems.Launcher;
 import org.firstinspires.ftc.teamcode.subsystems.Transfer;
 
@@ -20,19 +19,26 @@ public final class ScoringCommands {
     private ScoringCommands() {}
 
     // ---- Tunables (seconds) ----
-    /** How long the transfer runs to push ONE element through the flywheel. */
-    public static final double FEED_TIME = 0.25;
+    /**
+     * Longest the feeders run for ONE element. Feeding normally stops as soon as the flywheel
+     * dip shows the ball went through; this is the fallback if no dip is seen.
+     */
+    public static final double FEED_TIMEOUT = 1.0;
     /** Pause between shots so the flywheel can recover speed. */
     public static final double RECOVERY_TIME = 0.15;
     /** Give up waiting for flywheel speed after this long and shoot anyway. */
     public static final double SPIN_UP_TIMEOUT = 1.5;
 
-    /** Waits for the flywheel (with a timeout), then feeds a single element. */
+    /**
+     * Waits for the flywheel (with a timeout), then runs the feeders until the flywheel
+     * registers a shot (or {@link #FEED_TIMEOUT} passes).
+     */
     public static Command launchOne() {
         return new SequentialGroup(
                 new WaitUntil(Launcher.INSTANCE::isReady).endAfter(SPIN_UP_TIMEOUT),
                 Transfer.INSTANCE.feed,
-                new Delay(FEED_TIME),
+                new WaitUntil(() -> Launcher.INSTANCE.getLastShotNanos()
+                        > Transfer.INSTANCE.getFeedStartNanos()).endAfter(FEED_TIMEOUT),
                 Transfer.INSTANCE.stop
         ).named("launchOne");
     }
@@ -47,15 +53,15 @@ public final class ScoringCommands {
         return new SequentialGroup(shots).named("launchMany(" + count + ")");
     }
 
-    /** Spits everything back out (clears jams / extra elements). */
+    /** Spits everything back out through the feeders (clears jams / extra elements). */
     public static Command ejectAll() {
-        return new ParallelGroup(Intake.INSTANCE.eject, Transfer.INSTANCE.reverse).named("ejectAll");
+        // No intake on the robot right now, so this only reverses the feeders.
+        return Transfer.INSTANCE.reverse;
     }
 
     /** Stops every mechanism (not the drivetrain). */
     public static Command stopMechanisms() {
         return new ParallelGroup(
-                Intake.INSTANCE.stop,
                 Transfer.INSTANCE.stop,
                 Launcher.INSTANCE.stop
         ).named("stopMechanisms");

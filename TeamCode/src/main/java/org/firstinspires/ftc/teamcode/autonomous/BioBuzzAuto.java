@@ -2,6 +2,8 @@ package org.firstinspires.ftc.teamcode.autonomous;
 
 import static org.firstinspires.ftc.teamcode.pathing.PedroComponent.follower;
 
+import com.bylazar.telemetry.JoinedTelemetry;
+import com.bylazar.telemetry.PanelsTelemetry;
 import com.pedropathing.api.Paths;
 import com.pedropathing.math.Pose;
 import com.pedropathing.paths.Path;
@@ -60,6 +62,10 @@ public abstract class BioBuzzAuto extends NextFTCOpMode {
 
     @Override
     public void onInit() {
+        // Mirror telemetry to Panels as well as the Driver Station
+        telemetry = new JoinedTelemetry(PanelsTelemetry.INSTANCE.getFtcTelemetry(), telemetry);
+        Launcher.INSTANCE.resetShotCount();
+        Transfer.INSTANCE.resetFeedCount();
         follower().setPose(poses.start);
 
         startToLaunch  = line(poses.start, poses.launch);
@@ -147,6 +153,8 @@ public abstract class BioBuzzAuto extends NextFTCOpMode {
                 pose.x(), pose.y(), Math.toDegrees(pose.heading()));
         telemetry.addData("Flywheel", "%.0f / %.0f",
                 Launcher.INSTANCE.getVelocity(), Launcher.INSTANCE.getTargetVelocity());
+        telemetry.addData("Balls launched", Launcher.INSTANCE.getShotCount());
+        telemetry.addData("Balls fed (feeder est.)", Transfer.INSTANCE.getEstimatedBallsFed());
         telemetry.update();
     }
 }

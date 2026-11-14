@@ -33,6 +33,15 @@ public class Launcher implements Subsystem {
     /** How close to the target the wheel must be before {@link #isReady()} is true. */
     public static double READY_TOLERANCE = 50;
 
+    // ---- Shot detection (ticks/second) ----
+    // A ball passing through the flywheel steals energy, so the velocity "tanks" briefly.
+    // A shot is counted when the wheel was at speed and then drops more than SHOT_DIP below
+    // its target; the detector re-arms once the wheel climbs back within SHOT_REARM.
+    // Watch "Flywheel actual" in Panels while shooting: set SHOT_DIP to about half the dip a
+    // ball causes, and keep it well above the normal wobble at speed.
+    public static double SHOT_DIP = 150;
+    public static double SHOT_REARM = 75;
+
     public static PIDCoefficients VELOCITY_PID = new PIDCoefficients(0.0005, 0.0, 0.0);
     public static BasicFeedforwardParameters FEEDFORWARD = new BasicFeedforwardParameters(0.00036, 0.0, 0.03);
 
@@ -42,8 +51,8 @@ public class Launcher implements Subsystem {
     public static final Launcher INSTANCE = new Launcher();
     private Launcher() {}
 
-    // Add .reversed() here if the wheel spins the wrong way.
-    private final MotorEx motor = new MotorEx(RobotConfig.LAUNCHER).floatMode();
+    // Reversed: the wheel spun the wrong way unreversed. Remove .reversed() to flip it back.
+    private final MotorEx motor = new MotorEx(RobotConfig.LAUNCHER).reversed().floatMode();
 
     private final ControlSystem controller = ControlSystem.builder()
             .velPid(VELOCITY_PID)
@@ -68,8 +77,12 @@ public class Launcher implements Subsystem {
         return new RunToVelocity(controller, ticksPerSecond, READY_TOLERANCE).requires(this);
     }
 
-    /** Finishes immediately; the wheel coasts down in the background. */
-    public final Command stop = instant("Launcher.stop", () -> controller.setGoal(new KineticState()));
+    /**
+     * Finishes immediately; the wheel coasts down in the background. Requires the launcher so
+     * it also cancels an in-progress spin-up (otherwise that command keeps waiting for speed).
+     */
+    public final Command stop = instant("Launcher.stop", () -> controller.setGoal(new KineticState()))
+            .requires(this);
 
     // ---- State ----
     public double getTargetVelocity() {
@@ -77,7 +90,11 @@ public class Launcher implements Subsystem {
     }
 
     public double getVelocity() {
-        return motor.getVelocity();
+        try {
+            return motor.getVelocity();
+        } catch (RuntimeException e) {
+            return 0.0;
+        }
     }
 
     /** True when the flywheel is spinning and close enough to its target to shoot. */
@@ -86,11 +103,90 @@ public class Launcher implements Subsystem {
                 && Math.abs(getTargetVelocity() - getVelocity()) <= READY_TOLERANCE;
     }
 
+    // ---- Shot counter ----
+    private int shotCount = 0;
+    private boolean shotArmed = false;
+    private boolean inDip = false;
+    private double armedTarget = 0.0;
+    private long lastShotNanos = 0;
+    private double lastDip = 0.0;
+
+    /** Balls launched since the last reset, counted from flywheel velocity dips. */
+    public int getShotCount() {
+        return shotCount;
+    }
+
+    /** {@link System#nanoTime()} of the last detected shot (0 if none yet). */
+    public long getLastShotNanos() {
+        return lastShotNanos;
+    }
+
+    /** Deepest drop below target (ticks/s) seen during the most recent shot, for tuning SHOT_DIP. */
+    public double getLastDip() {
+        return lastDip;
+    }
+
+    public void resetShotCount() {
+        shotCount = 0;
+        shotArmed = false;
+        inDip = false;
+        lastShotNanos = 0;
+        lastDip = 0.0;
+    }
+
+    private void updateShotDetector() {
+        double target = getTargetVelocity();
+        double error = target - getVelocity(); // positive = slower than target
+
+        // A new target (spin-up, preset change, stop) means the wheel is supposed to be off
+        // speed, so don't count until it has settled at the new target.
+        if (target <= 0 || target != armedTarget) {
+            shotArmed = false;
+            inDip = false;
+            armedTarget = target;
+        }
+        if (target <= 0) return;
+
+        if (shotArmed) {
+            if (error > SHOT_DIP) {
+                shotCount++;
+                lastShotNanos = System.nanoTime();
+                lastDip = error;
+                shotArmed = false;
+                inDip = true;
+            }
+        } else {
+            if (inDip && error > lastDip) lastDip = error; // follow the dip to its bottom
+            if (error < SHOT_REARM) {
+                shotArmed = true;
+                inDip = false;
+            }
+        }
+    }
+
+    // ---- Diagnostics ----
+    private String hardwareError = null;
+
+    /** Null if the flywheel motor is reachable, otherwise why not. */
+    public String getHardwareError() {
+        return hardwareError;
+    }
+
     @Override
     public void periodic() {
-        // Always run the controller so its measurement (used by RunToVelocity) stays fresh.
-        double power = controller.calculate(motor.getState());
-        // When stopped, coast down instead of actively braking the flywheel.
-        motor.setPower(getTargetVelocity() == 0.0 ? 0.0 : power);
+        // A missing/removed flywheel motor must not throw here: SubsystemComponent runs every
+        // subsystem's periodic in the same loop, so one exception kills the whole OpMode
+        // (feeders included).
+        try {
+            // Always run the controller so its measurement (used by RunToVelocity) stays fresh.
+            double power = controller.calculate(motor.getState());
+            // When stopped, coast down instead of actively braking the flywheel.
+            motor.setPower(getTargetVelocity() == 0.0 ? 0.0 : power);
+            hardwareError = null;
+        } catch (RuntimeException e) {
+            hardwareError = "'" + RobotConfig.LAUNCHER + "': " + e.getMessage();
+            return;
+        }
+        updateShotDetector();
     }
 }

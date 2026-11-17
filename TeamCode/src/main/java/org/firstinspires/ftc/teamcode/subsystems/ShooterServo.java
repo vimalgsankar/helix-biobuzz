@@ -76,6 +76,10 @@ public class ShooterServo implements Subsystem {
 
     @Override
     public void periodic() {
-        servo.setPosition(position);
+        try {
+            servo.setPosition(position);
+        } catch (RuntimeException e) {
+            // Servo missing from the hardware config: don't kill the whole OpMode loop.
+        }
     }
 }

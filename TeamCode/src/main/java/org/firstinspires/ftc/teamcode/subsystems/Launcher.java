@@ -112,6 +112,10 @@ public class Launcher implements Subsystem {
     private double armedTarget = 0.0;
     private long lastShotNanos = 0;
     private double lastDip = 0.0;
+    /** Lowest velocity (ticks/s) reached during the most recent shot; NaN if none yet. */
+    private double lastShotMinVelocity = Double.NaN;
+    /** Lowest velocity (ticks/s) reached during any shot since {@link #resetMinVelocity()}. */
+    private double lowestShotVelocity = Double.NaN;
 
     /** Balls launched since the last reset, counted from flywheel velocity dips. */
     public int getShotCount() {
@@ -128,6 +132,27 @@ public class Launcher implements Subsystem {
         return lastDip;
     }
 
+    /** Lowest velocity (ticks/s) the wheel dipped to on the last shot, NaN if no shot yet. */
+    public double getLastShotMinVelocity() {
+        return lastShotMinVelocity;
+    }
+
+    /** Lowest velocity (ticks/s) of any shot since the last reset, NaN if no shot yet. */
+    public double getLowestShotVelocity() {
+        return lowestShotVelocity;
+    }
+
+    /** Clears the min-velocity readouts (shot count is kept). */
+    public void resetMinVelocity() {
+        lastShotMinVelocity = Double.NaN;
+        lowestShotVelocity = Double.NaN;
+    }
+
+    private void recordShotVelocity(double velocity) {
+        if (Double.isNaN(lastShotMinVelocity) || velocity < lastShotMinVelocity) lastShotMinVelocity = velocity;
+        if (Double.isNaN(lowestShotVelocity) || velocity < lowestShotVelocity) lowestShotVelocity = velocity;
+    }
+
     public void resetShotCount() {
         shotCount = 0;
         shotArmed = false;
@@ -138,7 +163,8 @@ public class Launcher implements Subsystem {
 
     private void updateShotDetector() {
         double target = getTargetVelocity();
-        double error = target - getVelocity(); // positive = slower than target
+        double velocity = getVelocity();
+        double error = target - velocity; // positive = slower than target
 
         // A new target (spin-up, preset change, stop) means the wheel is supposed to be off
         // speed, so don't count until it has settled at the new target.
@@ -154,11 +180,16 @@ public class Launcher implements Subsystem {
                 shotCount++;
                 lastShotNanos = System.nanoTime();
                 lastDip = error;
+                lastShotMinVelocity = Double.NaN; // new shot: start its minimum fresh
+                recordShotVelocity(velocity);
                 shotArmed = false;
                 inDip = true;
             }
         } else {
-            if (inDip && error > lastDip) lastDip = error; // follow the dip to its bottom
+            if (inDip) {
+                if (error > lastDip) lastDip = error; // follow the dip to its bottom
+                recordShotVelocity(velocity);
+            }
             if (error < SHOT_REARM) {
                 shotArmed = true;
                 inDip = false;

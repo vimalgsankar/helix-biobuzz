@@ -11,6 +11,7 @@ import org.firstinspires.ftc.robotcore.external.navigation.CurrentUnit;
 import org.firstinspires.ftc.teamcode.config.RobotConfig;
 import org.firstinspires.ftc.teamcode.subsystems.Intake;
 import org.firstinspires.ftc.teamcode.subsystems.Launcher;
+import org.firstinspires.ftc.teamcode.subsystems.ShooterServo;
 import org.firstinspires.ftc.teamcode.subsystems.MecanumDrive;
 import org.firstinspires.ftc.teamcode.subsystems.Transfer;
 
@@ -34,6 +35,10 @@ import dev.nextftc.hardware.driving.DriverControlledCommand;
  *   right bumper   hold for slow mode      right trigger  HOLD to shoot
  *   back           toggle field-centric
  *   start          reset heading
+ *   dpad left      ball size override: SMALL (ShooterServo.SMALL_BALL_POSITION)
+ *   dpad right     ball size override: BIG   (ShooterServo.BIG_BALL_POSITION)
+ *   dpad up/down   flywheel target rpm +/- RPM_STEP (also applies mid-shot)
+ *   Y              reset the "min rpm during shots" readout
  * </pre>
  *
  * Shooting spins the flywheel and runs the intake IN (the intake motor is also the transfer
@@ -56,6 +61,11 @@ public class BioBuzzTeleOp extends NextFTCOpMode {
     private static final double DECEL_PER_S = 8.0;
     private static final double FEED_FALLBACK_S = 2.0;
     private static final double FLYWHEEL_TICKS_PER_REV = 28.0; // goBILDA 6000rpm (1:1)
+    private static final double RPM_STEP = 100.0;
+    private static final double MAX_RPM = 6000.0;
+
+    /** Flywheel target while shooting (rpm); starts at Launcher.NEAR_VELOCITY, dpad up/down adjusts. */
+    private double targetRpm;
 
     private enum IntakeMode { STOPPED, IN, OUT }
 
@@ -72,7 +82,8 @@ public class BioBuzzTeleOp extends NextFTCOpMode {
 
     public BioBuzzTeleOp() {
         addComponents(
-                new SubsystemComponent(Intake.INSTANCE, Transfer.INSTANCE, Launcher.INSTANCE),
+                new SubsystemComponent(Intake.INSTANCE, Transfer.INSTANCE, Launcher.INSTANCE,
+                        ShooterServo.INSTANCE),
                 BulkReadComponent.INSTANCE,
                 BindingsComponent.INSTANCE
         );
@@ -80,6 +91,9 @@ public class BioBuzzTeleOp extends NextFTCOpMode {
 
     @Override
     public void onInit() {
+        ShooterServo.INSTANCE.reset();
+        Launcher.INSTANCE.resetMinVelocity();
+        targetRpm = toRpm(Launcher.NEAR_VELOCITY);
         telemetry = new JoinedTelemetry(PanelsTelemetry.INSTANCE.getFtcTelemetry(), telemetry);
         try {
             flywheelProbe = hardwareMap.get(DcMotorEx.class, RobotConfig.LAUNCHER);
@@ -106,6 +120,11 @@ public class BioBuzzTeleOp extends NextFTCOpMode {
 
         for (GamepadEx pad : new GamepadEx[]{Gamepads.gamepad1(), Gamepads.gamepad2()}) {
             pad.x().whenBecomesTrue(() -> toggleIntake(IntakeMode.IN));
+            pad.dpadUp().whenBecomesTrue(() -> adjustTargetRpm(RPM_STEP));
+            pad.dpadDown().whenBecomesTrue(() -> adjustTargetRpm(-RPM_STEP));
+            pad.y().whenBecomesTrue(Launcher.INSTANCE::resetMinVelocity);
+            pad.dpadLeft().whenBecomesTrue(() -> selectBall(false));
+            pad.dpadRight().whenBecomesTrue(() -> selectBall(true));
             pad.b().whenBecomesTrue(() -> toggleIntake(IntakeMode.OUT));
             pad.rightTrigger().greaterThan(TRIGGER_THRESHOLD)
                     .whenBecomesTrue(this::startShooting)
@@ -152,6 +171,27 @@ public class BioBuzzTeleOp extends NextFTCOpMode {
 
     // ---------------------------------------------------------------- Intake / shooting
 
+    private static double toRpm(double ticksPerSecond) {
+        return ticksPerSecond * 60.0 / FLYWHEEL_TICKS_PER_REV;
+    }
+
+    private static double toTicksPerSecond(double rpm) {
+        return rpm * FLYWHEEL_TICKS_PER_REV / 60.0;
+    }
+
+    private void adjustTargetRpm(double delta) {
+        targetRpm = Math.max(0.0, Math.min(MAX_RPM, targetRpm + delta));
+        if (shooting) Launcher.INSTANCE.spinUpTo(toTicksPerSecond(targetRpm)).schedule();
+    }
+
+    private String ballSize = "none (servo at start position)";
+
+    /** Manual ball-size override: moves the shooter servo to the configured position. */
+    private void selectBall(boolean big) {
+        ballSize = big ? "BIG" : "SMALL";
+        ShooterServo.INSTANCE.goTo(big ? ShooterServo.BIG_BALL_POSITION : ShooterServo.SMALL_BALL_POSITION);
+    }
+
     private void toggleIntake(IntakeMode mode) {
         intakeMode = (intakeMode == mode) ? IntakeMode.STOPPED : mode;
         applyIntake();
@@ -171,7 +211,7 @@ public class BioBuzzTeleOp extends NextFTCOpMode {
         if (shooting) return;
         shooting = true;
         shootTimer.reset();
-        Launcher.INSTANCE.spinUpTo(Launcher.NEAR_VELOCITY).schedule();
+        Launcher.INSTANCE.spinUpTo(toTicksPerSecond(targetRpm)).schedule();
         applyIntake();
     }
 
@@ -183,6 +223,10 @@ public class BioBuzzTeleOp extends NextFTCOpMode {
         // Shooting drove the intake IN, so a STOPPED intake stays IN; OUT goes back to OUT.
         if (intakeMode == IntakeMode.STOPPED) intakeMode = IntakeMode.IN;
         applyIntake();
+    }
+
+    private static String formatRpm(double ticksPerSecond) {
+        return Double.isNaN(ticksPerSecond) ? "-" : String.format(Locale.US, "%.0f", toRpm(ticksPerSecond));
     }
 
     // ---------------------------------------------------------------- Loop
@@ -216,6 +260,13 @@ public class BioBuzzTeleOp extends NextFTCOpMode {
                 telemetry.addData("Flywheel motor", "read failed: " + e.getMessage());
             }
         }
+        telemetry.addData("Target rpm", String.format(Locale.US, "%.0f  (dpad up/down)", targetRpm));
+        telemetry.addData("Min rpm last shot", formatRpm(launcher.getLastShotMinVelocity()));
+        telemetry.addData("Min rpm all shots", formatRpm(launcher.getLowestShotVelocity())
+                + "  (Y resets)");
+        telemetry.addData("Shots", launcher.getShotCount());
+        telemetry.addData("Ball size", String.format(Locale.US, "%s (servo %.2f)",
+                ballSize, ShooterServo.INSTANCE.getTargetPosition()));
         telemetry.addData("Feeders", Transfer.INSTANCE.isFeeding() ? "ON" : "off");
         telemetry.addData("Drive", "%s%s", fieldCentric ? "field-centric" : "robot-centric",
                 slowMode ? ", SLOW" : "");

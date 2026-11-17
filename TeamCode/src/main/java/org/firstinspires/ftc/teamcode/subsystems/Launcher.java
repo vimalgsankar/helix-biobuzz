@@ -42,8 +42,10 @@ public class Launcher implements Subsystem {
     public static double SHOT_DIP = 150;
     public static double SHOT_REARM = 75;
 
-    public static PIDCoefficients VELOCITY_PID = new PIDCoefficients(0.0005, 0.0, 0.0);
-    public static BasicFeedforwardParameters FEEDFORWARD = new BasicFeedforwardParameters(0.00036, 0.0, 0.03);
+    // Raised 2026-11-14: wheel sat ~15% under target and sagged to ~75% while shooting, so kP is
+    // 5x higher, a small kI removes the steady offset, and kV/kS are slightly up. Tune in Panels.
+    public static PIDCoefficients VELOCITY_PID = new PIDCoefficients(0.0025, 0.0003, 0.0);
+    public static BasicFeedforwardParameters FEEDFORWARD = new BasicFeedforwardParameters(0.00038, 0.0, 0.05);
 
     // Must come AFTER the tunables above: Java runs static initializers top to bottom,
     // and the constructor reads VELOCITY_PID / FEEDFORWARD.
